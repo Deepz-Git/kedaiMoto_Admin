@@ -1,0 +1,34 @@
+# Dependencies & Build
+node_modules
+dist
+dist-ssr
+*.local
+
+# Environment & Secrets (keep .env.example)
+.env
+.env.*
+!.env.example
+
+# Keys, Certificates & Credentials
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+*.jks
+*serviceAccount*.json
+*credentials*.json
+*secrets*.json
+.supabase/
+
+# Logs
+logs
+*.log
+npm-debug.log*
+
+# Editor & OS
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
