@@ -9,6 +9,7 @@ import {
   INITIAL_SITE_CONTENT,
   INITIAL_SUB_CATEGORIES,
 } from './seedData';
+import api from './api';
 
 const STORE_KEY = 'tl88_store_v2';
 
@@ -51,6 +52,19 @@ export function slugify(text) {
     .trim()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
+}
+function mapCategory(category) {
+  return {
+    id: category.id,
+    name: category.name,
+    slug: category.slug,
+    description: category.description || '',
+    image_url: '',
+    sort_order: 0,
+    is_active: true,
+    created_at: category.createdAt,
+    updated_at: category.updatedAt,
+  };
 }
 
 export function computeDiscountPercent(price, oldPrice) {
@@ -108,10 +122,18 @@ export async function logActivity(actorEmail, action, entityType, details) {
 // ============================================================================
 // FETCH ALL STORE DATA
 // ============================================================================
+
 export async function fetchAllStoreData() {
+  // Fetch categories from our Express backend
+  const categoryResponse = await api.get('/admin/categories');
+
+  const categories = (
+    categoryResponse.data.categories || []
+  ).map(mapCategory);
+
+  // Keep other existing data sources unchanged for now
   if (isSupabaseConfigured && supabase) {
     const [
-      catRes,
       subRes,
       foRes,
       prodRes,
@@ -119,7 +141,6 @@ export async function fetchAllStoreData() {
       promoRes,
       siteRes,
     ] = await Promise.all([
-      supabase.from('categories').select('*').order('sort_order'),
       supabase.from('sub_categories').select('*').order('sort_order'),
       supabase.from('filter_options').select('*').order('sort_order'),
       supabase.from('products').select('*').order('created_at', { ascending: false }),
@@ -129,7 +150,7 @@ export async function fetchAllStoreData() {
     ]);
 
     return {
-      categories: catRes.data || [],
+      categories,
       sub_categories: subRes.data || [],
       filter_options: foRes.data || [],
       products: prodRes.data || [],
@@ -140,8 +161,9 @@ export async function fetchAllStoreData() {
   }
 
   const store = loadLocalStore();
+
   return {
-    categories: store.categories,
+    categories,
     sub_categories: store.sub_categories,
     filter_options: store.filter_options,
     products: store.products,
@@ -150,6 +172,7 @@ export async function fetchAllStoreData() {
     site_content: store.site_content,
   };
 }
+
 
 export async function fetchAdminPrivateData() {
   if (isSupabaseConfigured && supabase) {
@@ -182,54 +205,34 @@ export async function fetchAdminPrivateData() {
 
 // ============================================================================
 // CATEGORIES & SUB-CATEGORIES CRUD
-// ============================================================================
+
 export async function saveCategory(payload, actorEmail) {
-  const clean = {
-    ...payload,
-    slug: payload.slug || slugify(payload.name),
-    updated_at: new Date().toISOString(),
+  const categoryData = {
+    name: payload.name.trim(),
   };
 
-  if (isSupabaseConfigured && supabase) {
-    if (clean.id) {
-      const { data, error } = await supabase.from('categories').update(clean).eq('id', clean.id).select().single();
-      if (error) throw new Error(error.message);
-      await logActivity(actorEmail, 'Updated Category', 'category', clean.name);
-      return data;
-    }
-    const { data, error } = await supabase.from('categories').insert([clean]).select().single();
-    if (error) throw new Error(error.message);
-    await logActivity(actorEmail, 'Created Category', 'category', clean.name);
-    return data;
+  let response;
+
+  if (payload.id) {
+    response = await api.put(
+      `/admin/categories/${payload.id}`,
+      categoryData
+    );
+  } else {
+    response = await api.post(
+      '/admin/categories',
+      categoryData
+    );
   }
 
-  const store = loadLocalStore();
-  if (clean.id) {
-    store.categories = store.categories.map((c) => (c.id === clean.id ? { ...c, ...clean } : c));
-  } else {
-    clean.id = uid('cat');
-    clean.created_at = new Date().toISOString();
-    store.categories = [...store.categories, clean];
-  }
-  saveLocalStore(store);
-  await logActivity(actorEmail, payload.id ? 'Updated Category' : 'Created Category', 'category', clean.name);
-  return clean;
+  return mapCategory(
+    response.data.category || response.data
+  );
 }
 
 export async function deleteCategory(id, name, actorEmail) {
-  if (isSupabaseConfigured && supabase) {
-    const { error } = await supabase.from('categories').delete().eq('id', id);
-    if (error) throw new Error(error.message);
-    await logActivity(actorEmail, 'Deleted Category', 'category', name);
-    return;
-  }
-  const store = loadLocalStore();
-  store.categories = store.categories.filter((c) => c.id !== id);
-  store.sub_categories = store.sub_categories.filter((s) => s.category_id !== id);
-  saveLocalStore(store);
-  await logActivity(actorEmail, 'Deleted Category', 'category', name);
+  await api.delete(`/admin/categories/${id}`);
 }
-
 export async function saveSubCategory(payload, actorEmail) {
   const clean = {
     ...payload,

@@ -1,140 +1,81 @@
+
 import { createContext, useContext, useEffect, useState } from 'react';
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import api from '../lib/api';
 
 const AuthContext = createContext(null);
 
-const DEMO_STORAGE_KEY = 'kedai_motor_rs_demo_user';
-const DEMO_ADMIN = {
-  id: 'demo-admin-001',
-  email: 'admin@kedaimotorrs.my',
-  full_name: 'KEDAI MOTOR RS Admin',
-  role: 'admin',
-};
+const TOKEN_KEY = 'adminToken';
+const USER_KEY = 'adminUser';
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [staffProfile, setStaffProfile] = useState(null);
   const [loading, setLoading] = useState(true);
 
+  // Restore admin session when the page refreshes
   useEffect(() => {
-    let active = true;
+    try {
+      const token = localStorage.getItem(TOKEN_KEY);
+      const savedUser = localStorage.getItem(USER_KEY);
 
-    async function initAuth() {
-      if (!isSupabaseConfigured || !supabase) {
-        try {
-          const saved = localStorage.getItem(DEMO_STORAGE_KEY);
-          if (saved && active) {
-            const parsed = JSON.parse(saved);
-            setUser(parsed);
-            setStaffProfile(parsed);
-          }
-        } catch {
-          localStorage.removeItem(DEMO_STORAGE_KEY);
-        } finally {
-          if (active) setLoading(false);
-        }
-        return;
+      if (token && savedUser) {
+        const parsedUser = JSON.parse(savedUser);
+        setUser(parsedUser);
+        setStaffProfile(parsedUser);
+      } else {
+        localStorage.removeItem(TOKEN_KEY);
+        localStorage.removeItem(USER_KEY);
       }
-
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-
-      if (session?.user && active) {
-        const profile = await fetchStaffProfile(session.user.id);
-        if (profile) {
-          setUser(session.user);
-          setStaffProfile(profile);
-        } else {
-          await supabase.auth.signOut();
-        }
-      }
-      if (active) setLoading(false);
+    } catch (error) {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(USER_KEY);
+    } finally {
+      setLoading(false);
     }
-
-    initAuth();
-
-    if (isSupabaseConfigured && supabase) {
-      const {
-        data: { subscription },
-      } = supabase.auth.onAuthStateChange(async (_event, session) => {
-        if (!session?.user) {
-          setUser(null);
-          setStaffProfile(null);
-          return;
-        }
-        const profile = await fetchStaffProfile(session.user.id);
-        if (profile) {
-          setUser(session.user);
-          setStaffProfile(profile);
-        } else {
-          setUser(null);
-          setStaffProfile(null);
-        }
-      });
-      return () => {
-        active = false;
-        subscription.unsubscribe();
-      };
-    }
-
-    return () => {
-      active = false;
-    };
   }, []);
 
-  async function fetchStaffProfile(userId) {
-    const { data, error } = await supabase
-      .from('staff_users')
-      .select('id, email, full_name, role, is_active')
-      .eq('id', userId)
-      .eq('is_active', true)
-      .maybeSingle();
-
-    if (error || !data) return null;
-    return data;
-  }
-
+  // Admin login using backend API
   async function login(email, password) {
-    if (!isSupabaseConfigured || !supabase) {
-      // Demo mode login when .env is not yet connected to Supabase
-      if (email.trim().toLowerCase() === DEMO_ADMIN.email && password === 'admin123') {
-        localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(DEMO_ADMIN));
-        setUser(DEMO_ADMIN);
-        setStaffProfile(DEMO_ADMIN);
-        return { user: DEMO_ADMIN };
+    try {
+      const response = await api.post('/admin/login', {
+        email: email.trim(),
+        password,
+      });
+
+      const result = response.data;
+
+      if (!result.success || !result.token) {
+        throw new Error(result.message || 'Login failed.');
       }
-      throw new Error('Invalid demo credentials. Use admin@kedaimotorrs.my / admin123.');
+
+      const adminUser = {
+        email: email.trim().toLowerCase(),
+        role: 'admin',
+        full_name: 'KEDAI MOTOR RS Admin',
+      };
+
+      localStorage.setItem(TOKEN_KEY, result.token);
+      localStorage.setItem(USER_KEY, JSON.stringify(adminUser));
+
+      setUser(adminUser);
+      setStaffProfile(adminUser);
+
+      return { user: adminUser };
+    } catch (error) {
+      const message =
+        error.response?.data?.message ||
+        error.message ||
+        'Unable to sign in. Please try again.';
+
+      throw new Error(message);
     }
-
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
-
-    if (error) {
-      throw new Error(error.message || 'Login failed. Please check your credentials.');
-    }
-
-    const profile = await fetchStaffProfile(data.user.id);
-    if (!profile) {
-      await supabase.auth.signOut();
-      throw new Error('Access denied. This account is not registered as active Admin staff.');
-    }
-
-    setUser(data.user);
-    setStaffProfile(profile);
-    return { user: data.user, profile };
   }
 
-  async function logout() {
-    if (!isSupabaseConfigured || !supabase) {
-      localStorage.removeItem(DEMO_STORAGE_KEY);
-      setUser(null);
-      setStaffProfile(null);
-      return;
-    }
-    await supabase.auth.signOut();
+  // Admin logout
+  function logout() {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(USER_KEY);
+
     setUser(null);
     setStaffProfile(null);
   }
@@ -146,7 +87,7 @@ export function AuthProvider({ children }) {
         staffProfile,
         loading,
         isAuthenticated: Boolean(user && staffProfile),
-        isDemoMode: !isSupabaseConfigured,
+        isDemoMode: false,
         login,
         logout,
       }}
@@ -158,8 +99,10 @@ export function AuthProvider({ children }) {
 
 export function useAuth() {
   const ctx = useContext(AuthContext);
+
   if (!ctx) {
     throw new Error('useAuth must be used inside AuthProvider');
   }
+
   return ctx;
 }

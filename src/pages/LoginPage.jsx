@@ -1,11 +1,13 @@
+
 import { useState } from 'react';
 import { Navigate } from 'react-router-dom';
-import { AlertCircle, Eye, EyeOff, Info, Lock, Mail } from 'lucide-react';
+import { AlertCircle, Eye, EyeOff, Lock, Mail } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 export default function LoginPage() {
-  const { isAuthenticated, isDemoMode, login } = useAuth();
-  const [email, setEmail] = useState(isDemoMode ? 'admin@kedaimotorrs.my' : '');
+  const { isAuthenticated, login } = useAuth();
+
+  const [email, setEmail] = useState('admin@kedaimotors.com');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [errors, setErrors] = useState({});
@@ -18,6 +20,7 @@ export default function LoginPage() {
 
   function validate() {
     const nextErrors = {};
+
     if (!email.trim()) {
       nextErrors.email = 'Email is required.';
     } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
@@ -31,15 +34,18 @@ export default function LoginPage() {
     }
 
     setErrors(nextErrors);
+
     return Object.keys(nextErrors).length === 0;
   }
 
   async function handleSubmit(e) {
     e.preventDefault();
     setServerError('');
+
     if (!validate()) return;
 
     setSubmitting(true);
+
     try {
       await login(email, password);
     } catch (err) {
@@ -52,47 +58,84 @@ export default function LoginPage() {
   return (
     <div className="login-page">
       <div className="login-card">
+
         <div className="login-brand">
           <img
             src="/logo.png"
             alt="KEDAI MOTOR RS 88"
-            style={{ width: '100%', maxWidth: '230px', height: 'auto', objectFit: 'contain' }}
+            style={{
+              width: '100%',
+              maxWidth: '230px',
+              height: 'auto',
+              objectFit: 'contain',
+            }}
           />
-          <p style={{ fontSize: '0.78rem', color: '#cbd5e1', letterSpacing: '0.06em', textTransform: 'uppercase', fontWeight: 600 }}>
+
+          <p
+            style={{
+              fontSize: '0.78rem',
+              color: '#cbd5e1',
+              letterSpacing: '0.06em',
+              textTransform: 'uppercase',
+              fontWeight: 600,
+            }}
+          >
             Admin Panel · Kuala Lumpur
           </p>
         </div>
 
-        <h2 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: '6px' }}>
-          Staff Sign In
+        <h2
+          style={{
+            fontSize: '1.15rem',
+            fontWeight: 700,
+            marginBottom: '6px',
+          }}
+        >
+          Admin Sign In
         </h2>
-        <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', marginBottom: '18px' }}>
-          Sign in with your authorized Admin account to manage products, orders, and site content.
+
+        <p
+          style={{
+            fontSize: '0.88rem',
+            color: 'var(--text-secondary)',
+            marginBottom: '18px',
+          }}
+        >
+          Sign in with your authorized Admin account to manage products,
+          orders, and site content.
         </p>
 
-        {isDemoMode && (
-          <div className="alert alert-info" style={{ marginBottom: '16px' }}>
-            <Info size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
-            <div>
-              <strong>Demo Mode Active</strong> (Supabase <code>.env</code> not configured yet).
-              <br />
-              Use <code>admin@kedaimotorrs.my</code> / <code>admin123</code>
-            </div>
-          </div>
-        )}
-
         {serverError && (
-          <div className="alert alert-error" style={{ marginBottom: '16px' }}>
-            <AlertCircle size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
+          <div
+            className="alert alert-error"
+            style={{ marginBottom: '16px' }}
+          >
+            <AlertCircle
+              size={18}
+              style={{
+                flexShrink: 0,
+                marginTop: '2px',
+              }}
+            />
             <span>{serverError}</span>
           </div>
         )}
 
-        <form onSubmit={handleSubmit} noValidate style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        <form
+          onSubmit={handleSubmit}
+          noValidate
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '16px',
+          }}
+        >
+          {/* Email Field */}
           <div className="form-group">
             <label className="form-label" htmlFor="email">
               Email Address
             </label>
+
             <div style={{ position: 'relative' }}>
               <Mail
                 size={16}
@@ -104,27 +147,41 @@ export default function LoginPage() {
                   color: 'var(--text-muted)',
                 }}
               />
+
               <input
                 id="email"
                 type="email"
                 className={`form-input ${errors.email ? 'is-error' : ''}`}
                 style={{ paddingLeft: '36px' }}
-                placeholder="admin@kedaimotorrs.my"
+                placeholder="admin@kedaimotors.com"
                 value={email}
                 onChange={(e) => {
                   setEmail(e.target.value);
-                  if (errors.email) setErrors((prev) => ({ ...prev, email: '' }));
+
+                  if (errors.email) {
+                    setErrors((prev) => ({
+                      ...prev,
+                      email: '',
+                    }));
+                  }
                 }}
                 autoComplete="email"
               />
             </div>
-            {errors.email && <span className="field-error">{errors.email}</span>}
+
+            {errors.email && (
+              <span className="field-error">
+                {errors.email}
+              </span>
+            )}
           </div>
 
+          {/* Password Field */}
           <div className="form-group">
             <label className="form-label" htmlFor="password">
               Password
             </label>
+
             <div style={{ position: 'relative' }}>
               <Lock
                 size={16}
@@ -136,22 +193,35 @@ export default function LoginPage() {
                   color: 'var(--text-muted)',
                 }}
               />
+
               <input
                 id="password"
                 type={showPassword ? 'text' : 'password'}
                 className={`form-input ${errors.password ? 'is-error' : ''}`}
-                style={{ paddingLeft: '36px', paddingRight: '40px' }}
+                style={{
+                  paddingLeft: '36px',
+                  paddingRight: '40px',
+                }}
                 placeholder="Enter password"
                 value={password}
                 onChange={(e) => {
                   setPassword(e.target.value);
-                  if (errors.password) setErrors((prev) => ({ ...prev, password: '' }));
+
+                  if (errors.password) {
+                    setErrors((prev) => ({
+                      ...prev,
+                      password: '',
+                    }));
+                  }
                 }}
                 autoComplete="current-password"
               />
+
               <button
                 type="button"
-                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                aria-label={
+                  showPassword ? 'Hide password' : 'Show password'
+                }
                 onClick={() => setShowPassword((prev) => !prev)}
                 style={{
                   position: 'absolute',
@@ -166,13 +236,31 @@ export default function LoginPage() {
                   padding: '4px',
                 }}
               >
-                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                {showPassword ? (
+                  <EyeOff size={16} />
+                ) : (
+                  <Eye size={16} />
+                )}
               </button>
             </div>
-            {errors.password && <span className="field-error">{errors.password}</span>}
+
+            {errors.password && (
+              <span className="field-error">
+                {errors.password}
+              </span>
+            )}
           </div>
 
-          <button type="submit" className="btn btn-primary" disabled={submitting} style={{ width: '100%', marginTop: '4px' }}>
+          {/* Submit Button */}
+          <button
+            type="submit"
+            className="btn btn-primary"
+            disabled={submitting}
+            style={{
+              width: '100%',
+              marginTop: '4px',
+            }}
+          >
             {submitting ? (
               <>
                 <span className="spinner" />
