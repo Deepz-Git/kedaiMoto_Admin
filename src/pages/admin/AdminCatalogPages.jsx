@@ -3,13 +3,16 @@ import { Eye, Plus, Search, Trash2, Upload } from 'lucide-react';
 import {
   computeDiscountPercent,
   deleteCategory,
+  deleteFilterGroup,
   deleteFilterOption,
   deleteProduct,
   deleteSubCategory,
   saveCategory,
+  saveFilterGroup,
   saveFilterOption,
   saveProduct,
   saveSubCategory,
+  slugify,
   uploadMediaFile,
 } from '../../lib/dataService';
 import { useAuth } from '../../context/AuthContext';
@@ -49,13 +52,6 @@ export function AdminCategoriesPage() {
     }
   }
 
-  async function handleImageUpload(e) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const url = await uploadMediaFile(file, 'categories');
-    setForm((p) => ({ ...p, image_url: url }));
-  }
-
   async function handleAddSub(e) {
     e.preventDefault();
     if (!subCatId || !subName.trim()) return;
@@ -75,13 +71,6 @@ export function AdminCategoriesPage() {
           onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
           required
         />
-        <textarea
-          rows={2}
-          className="form-input"
-          placeholder="Description"
-          value={form.description}
-          onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
-        />
         <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
           <input
             type="number"
@@ -96,11 +85,6 @@ export function AdminCategoriesPage() {
             Active
           </label>
         </div>
-        <label className="btn btn-secondary" style={{ cursor: 'pointer' }}>
-          <Upload size={15} /> Upload Category Image
-          <input type="file" accept="image/*" hidden onChange={handleImageUpload} />
-        </label>
-        {form.image_url && <img src={form.image_url} alt="Preview" style={{ width: '100%', maxHeight: '120px', objectFit: 'cover', borderRadius: '8px' }} />}
         <div style={{ display: 'flex', gap: '8px' }}>
           <button type="submit" className="btn btn-primary" disabled={saving}>
             {saving ? 'Saving...' : form.id ? 'Update Category' : 'Add Category'}
@@ -185,6 +169,150 @@ export function AdminCategoriesPage() {
                   </tr>
                 );
               })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// 1B. SUB-CATEGORIES MANAGEMENT (Dedicated Tab)
+// ============================================================================
+export function AdminSubCategoriesPage() {
+  const { categories, subCategories, refreshCatalog } = useStore();
+  const [form, setForm] = useState({ id: '', category_id: '', name: '' });
+  const [catFilter, setCatFilter] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  const filteredSubs = subCategories.filter((s) => !catFilter || String(s.category_id) === String(catFilter));
+
+  async function handleSave(e) {
+    e.preventDefault();
+    if (!form.category_id || !form.name.trim()) return;
+    setSaving(true);
+    setErrorMsg('');
+    try {
+      await saveSubCategory({
+        ...(form.id ? { id: form.id } : {}),
+        category_id: form.category_id,
+        name: form.name.trim(),
+        slug: slugify(form.name.trim()),
+      });
+      setForm({ id: '', category_id: form.category_id, name: '' });
+      await refreshCatalog();
+    } catch (err) {
+      setErrorMsg(err.message || 'Failed to save subcategory.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: '20px', alignItems: 'start' }}>
+      <form onSubmit={handleSave} className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <h2 style={{ fontSize: '1.1rem', fontWeight: 700 }}>{form.id ? 'Edit Sub Category' : 'Add Sub Category'}</h2>
+        {errorMsg && <div className="alert alert-error">{errorMsg}</div>}
+
+        <select
+          className="form-input"
+          value={form.category_id}
+          onChange={(e) => setForm((p) => ({ ...p, category_id: e.target.value }))}
+          required
+        >
+          <option value="">Select Parent Category *</option>
+          {categories.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+
+        <input
+          className="form-input"
+          placeholder="Sub Category Name * (e.g. Piston)"
+          value={form.name}
+          onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
+          required
+        />
+
+        <div style={{ display: 'flex', gap: '8px' }}>
+          <button type="submit" className="btn btn-primary" disabled={saving}>
+            {saving ? 'Saving...' : form.id ? 'Update Sub Category' : 'Add Sub Category'}
+          </button>
+          {form.id && (
+            <button type="button" className="btn btn-secondary" onClick={() => setForm({ id: '', category_id: '', name: '' })}>
+              Cancel
+            </button>
+          )}
+        </div>
+      </form>
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+        <div className="card">
+          <select className="form-input" style={{ maxWidth: '260px' }} value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
+            <option value="">All Categories</option>
+            {categories.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="card table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Sub Category</th>
+                <th>Parent Category</th>
+                <th>Slug</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredSubs.length === 0 ? (
+                <tr>
+                  <td colSpan={4} style={{ color: 'var(--text-muted)' }}>No subcategories found.</td>
+                </tr>
+              ) : (
+                filteredSubs.map((s) => {
+                  const parent = categories.find((c) => String(c.id) === String(s.category_id));
+                  return (
+                    <tr key={s.id}>
+                      <td><strong>{s.name}</strong></td>
+                      <td><span className="badge" style={{ background: '#f1f5f9' }}>{parent?.name || `#${s.category_id}`}</span></td>
+                      <td style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>{s.slug}</td>
+                      <td>
+                        <div style={{ display: 'flex', gap: '6px' }}>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ padding: '5px 10px', fontSize: '0.8rem' }}
+                            onClick={() => setForm({ id: s.id, category_id: s.category_id, name: s.name })}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ padding: '5px 8px', color: 'var(--danger)' }}
+                            onClick={async () => {
+                              if (!window.confirm(`Delete subcategory "${s.name}"?`)) return;
+                              await deleteSubCategory(s.id);
+                              await refreshCatalog();
+                            }}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>
@@ -430,45 +558,52 @@ export function AdminProductsPage() {
       {/* Add/Edit Product Modal */}
       {editing && (
         <div className="modal-backdrop" onClick={() => setEditing(null)}>
-          <form className="modal-panel" onClick={(e) => e.stopPropagation()} onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <h2 style={{ fontSize: '1.2rem', fontWeight: 800 }}>{editing.id ? 'Edit Product' : 'Add New Product'}</h2>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px' }}>
-              <input className="form-input" placeholder="Product Name *" value={editing.name} onChange={(e) => setEditing((p) => ({ ...p, name: e.target.value }))} required />
-              <input className="form-input" placeholder="Brand *" value={editing.brand} onChange={(e) => setEditing((p) => ({ ...p, brand: e.target.value }))} required />
-              <input className="form-input" placeholder="SKU *" value={editing.sku} onChange={(e) => setEditing((p) => ({ ...p, sku: e.target.value }))} required />
-              <select className="form-input" value={editing.category_id} onChange={(e) => setEditing((p) => ({ ...p, category_id: e.target.value, sub_category_id: '' }))} required>
-                <option value="">Select Category *</option>
-                {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-              <select className="form-input" value={editing.sub_category_id || ''} onChange={(e) => setEditing((p) => ({ ...p, sub_category_id: e.target.value }))}>
-                <option value="">Subcategory (Optional)</option>
-                {subCategories.filter((s) => s.category_id === editing.category_id).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </select>
-              <input type="number" step="0.01" className="form-input" placeholder="Selling Price (RM) *" value={editing.price} onChange={(e) => setEditing((p) => ({ ...p, price: e.target.value }))} required />
-              <input type="number" step="0.01" className="form-input" placeholder="Original Price (RM)" value={editing.old_price || ''} onChange={(e) => setEditing((p) => ({ ...p, old_price: e.target.value }))} />
-              <input type="number" className="form-input" placeholder="Stock Qty *" value={editing.stock} onChange={(e) => setEditing((p) => ({ ...p, stock: e.target.value }))} required />
-              <input type="number" className="form-input" placeholder="Low-Stock Alert Threshold" value={editing.low_stock_threshold} onChange={(e) => setEditing((p) => ({ ...p, low_stock_threshold: e.target.value }))} />
+          <form className="modal-panel" onClick={(e) => e.stopPropagation()} onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '14px', maxWidth: '640px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px' }}>
+              <h2 style={{ fontSize: '1.2rem', fontWeight: 800 }}>{editing.id ? 'Edit Product' : 'Add New Product'}</h2>
+              <button type="button" className="btn btn-secondary" style={{ padding: '4px 10px' }} onClick={() => setEditing(null)}>×</button>
             </div>
 
-            {editing.price && editing.old_price && (
-              <div style={{ fontSize: '0.84rem', color: 'var(--teal)', fontWeight: 700 }}>
-                Auto-calculated Discount: {computeDiscountPercent(editing.price, editing.old_price)}% OFF
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
+              <div className="form-group">
+                <label className="form-label">Product Name *</label>
+                <input className="form-input" placeholder="e.g. Yamaha Y15ZR Center Stand" value={editing.name} onChange={(e) => setEditing((p) => ({ ...p, name: e.target.value }))} required />
               </div>
-            )}
+              <div className="form-group">
+                <label className="form-label">Brand *</label>
+                <input className="form-input" placeholder="e.g. Yamaha / UMA Racing" value={editing.brand} onChange={(e) => setEditing((p) => ({ ...p, brand: e.target.value }))} required />
+              </div>
+              <div className="form-group">
+                <label className="form-label">SKU *</label>
+                <input className="form-input" placeholder="e.g. Y15-CS-001" value={editing.sku} onChange={(e) => setEditing((p) => ({ ...p, sku: e.target.value }))} required />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Category *</label>
+                <select className="form-input" value={editing.category_id} onChange={(e) => setEditing((p) => ({ ...p, category_id: e.target.value, sub_category_id: '' }))} required>
+                  <option value="">Select Category *</option>
+                  {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </div>
+              <div className="form-group">
+                <label className="form-label">Subcategory</label>
+                <select className="form-input" value={editing.sub_category_id || ''} onChange={(e) => setEditing((p) => ({ ...p, sub_category_id: e.target.value }))}>
+                  <option value="">Subcategory (Optional)</option>
+                  {subCategories.filter((s) => String(s.category_id) === String(editing.category_id)).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
+              </div>
+              <div className="form-group">
+                <label className="form-label">Price (RM) *</label>
+                <input type="number" step="0.01" className="form-input" placeholder="0.00" value={editing.price} onChange={(e) => setEditing((p) => ({ ...p, price: e.target.value }))} required />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Stock Qty *</label>
+                <input type="number" className="form-input" placeholder="10" value={editing.stock} onChange={(e) => setEditing((p) => ({ ...p, stock: e.target.value }))} required />
+              </div>
+            </div>
 
-            <textarea rows={2} className="form-input" placeholder="Short Description" value={editing.short_description} onChange={(e) => setEditing((p) => ({ ...p, short_description: e.target.value }))} />
-            <textarea rows={3} className="form-input" placeholder="Detailed Description" value={editing.detailed_description} onChange={(e) => setEditing((p) => ({ ...p, detailed_description: e.target.value }))} />
-            <textarea rows={2} className="form-input" placeholder="Features (one per line)" value={editing.features_text} onChange={(e) => setEditing((p) => ({ ...p, features_text: e.target.value }))} />
-            <textarea rows={2} className="form-input" placeholder="Technical Specifications (Label: Value, one per line)" value={editing.specs_text} onChange={(e) => setEditing((p) => ({ ...p, specs_text: e.target.value }))} />
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px' }}>
-              <input className="form-input" placeholder="Compatible Brands (comma separated)" value={editing.compatible_brands_text} onChange={(e) => setEditing((p) => ({ ...p, compatible_brands_text: e.target.value }))} />
-              <input className="form-input" placeholder="Compatible Models (comma separated)" value={editing.compatible_models_text} onChange={(e) => setEditing((p) => ({ ...p, compatible_models_text: e.target.value }))} />
-              <input className="form-input" placeholder="Year Compatibility (e.g. 2016-2025)" value={editing.year_compatibility} onChange={(e) => setEditing((p) => ({ ...p, year_compatibility: e.target.value }))} />
-              <input className="form-input" placeholder="Material & Build Quality" value={editing.material_build} onChange={(e) => setEditing((p) => ({ ...p, material_build: e.target.value }))} />
-              <input className="form-input" placeholder="Installation Info" value={editing.installation_info} onChange={(e) => setEditing((p) => ({ ...p, installation_info: e.target.value }))} />
-              <input className="form-input" placeholder="Warranty" value={editing.warranty} onChange={(e) => setEditing((p) => ({ ...p, warranty: e.target.value }))} />
+            <div className="form-group">
+              <label className="form-label">Description</label>
+              <textarea rows={3} className="form-input" placeholder="Product description..." value={editing.detailed_description} onChange={(e) => setEditing((p) => ({ ...p, detailed_description: e.target.value }))} />
             </div>
 
             <div>
@@ -494,24 +629,7 @@ export function AdminProductsPage() {
               )}
             </div>
 
-            <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', fontSize: '0.88rem' }}>
-              {[
-                { key: 'is_featured', label: 'Featured' },
-                { key: 'is_new_arrival', label: 'New Arrival' },
-                { key: 'is_best_seller', label: 'Best Seller' },
-                { key: 'is_visible', label: 'Visible on Storefront' },
-              ].map(({ key, label }) => (
-                <label key={key} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <input type="checkbox" checked={Boolean(editing[key])} onChange={(e) => setEditing((p) => ({ ...p, [key]: e.target.checked }))} />
-                  {label}
-                </label>
-              ))}
-            </div>
-
             <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', marginTop: '8px' }}>
-              <button type="button" className="btn btn-secondary" onClick={() => setPreviewProd(buildPayload(editing))}>
-                Preview
-              </button>
               <button type="button" className="btn btn-secondary" onClick={() => setEditing(null)}>
                 Cancel
               </button>
@@ -540,50 +658,133 @@ export function AdminProductsPage() {
 }
 
 // ============================================================================
-// 3. FILTER OPTIONS MANAGEMENT
+// 3. FILTER OPTIONS MANAGEMENT (Integrated with /api/admin/filters)
 // ============================================================================
 export function AdminFiltersPage() {
-  const { filterOptions, refreshCatalog } = useStore();
-  const [filterType, setFilterType] = useState('brand');
+  const { filters, filterOptions, refreshCatalog } = useStore();
+  const [newFilterName, setNewFilterName] = useState('');
+  const [selectedFilterId, setSelectedFilterId] = useState('');
   const [value, setValue] = useState('');
+  const [apiError, setApiError] = useState('');
 
-  async function handleAdd(e) {
+  const activeFilterId = selectedFilterId || filters[0]?.id || '';
+
+  async function handleAddFilterGroup(e) {
     e.preventDefault();
-    if (!value.trim()) return;
-    await saveFilterOption({ filter_type: filterType, value: value.trim(), sort_order: 1, is_active: true });
-    setValue('');
-    await refreshCatalog();
+    if (!newFilterName.trim()) return;
+    setApiError('');
+    try {
+      await saveFilterGroup(newFilterName.trim());
+      setNewFilterName('');
+      await refreshCatalog();
+    } catch (err) {
+      setApiError(err.message);
+    }
+  }
+
+  async function handleAddOption(e) {
+    e.preventDefault();
+    if (!activeFilterId || !value.trim()) return;
+    setApiError('');
+    try {
+      await saveFilterOption({
+        filter_id: activeFilterId,
+        value: value.trim(),
+        slug: slugify(value.trim()),
+      });
+      setValue('');
+      await refreshCatalog();
+    } catch (err) {
+      setApiError(err.message);
+    }
   }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-      <form onSubmit={handleAdd} className="card" style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-        <select className="form-input" style={{ width: 'auto' }} value={filterType} onChange={(e) => setFilterType(e.target.value)}>
-          <option value="brand">Brand</option>
-          <option value="product_type">Product Type</option>
-          <option value="bike_model">Motorcycle Model</option>
-          <option value="gender">Gender</option>
-          <option value="riding_style">Riding Style</option>
-          <option value="colour_design">Colour & Design</option>
-        </select>
-        <input className="form-input" style={{ flex: 1, minWidth: '200px' }} placeholder="New filter value..." value={value} onChange={(e) => setValue(e.target.value)} required />
-        <button type="submit" className="btn btn-primary"><Plus size={15} /> Add Option</button>
-      </form>
+      {apiError && <div className="alert alert-error">{apiError}</div>}
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: '16px' }}>
+        <form onSubmit={handleAddFilterGroup} className="card" style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          <input
+            className="form-input"
+            style={{ flex: 1, minWidth: '180px' }}
+            placeholder="New Filter Group (e.g. Brand)..."
+            value={newFilterName}
+            onChange={(e) => setNewFilterName(e.target.value)}
+            required
+          />
+          <button type="submit" className="btn btn-secondary">
+            <Plus size={15} /> Add Filter
+          </button>
+        </form>
+
+        <form onSubmit={handleAddOption} className="card" style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          <select
+            className="form-input"
+            style={{ width: 'auto' }}
+            value={activeFilterId}
+            onChange={(e) => setSelectedFilterId(e.target.value)}
+            required
+          >
+            <option value="">Select Filter Group...</option>
+            {filters.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.name}
+              </option>
+            ))}
+          </select>
+          <input
+            className="form-input"
+            style={{ flex: 1, minWidth: '160px' }}
+            placeholder="New option (e.g. Honda)..."
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            required
+          />
+          <button type="submit" className="btn btn-primary" disabled={!activeFilterId}>
+            <Plus size={15} /> Add Option
+          </button>
+        </form>
+      </div>
+
+      {filters.length > 0 && (
+        <div className="card" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+          <strong style={{ fontSize: '0.85rem', marginRight: '6px' }}>Filter Groups:</strong>
+          {filters.map((f) => (
+            <span key={f.id} className="badge" style={{ background: '#f1f5f9', gap: '6px' }}>
+              {f.name}
+              <button
+                type="button"
+                style={{ border: 'none', background: 'none', color: 'var(--danger)', cursor: 'pointer', fontWeight: 700 }}
+                onClick={async () => {
+                  if (!window.confirm(`Delete filter group "${f.name}"?`)) return;
+                  await deleteFilterGroup(f.id);
+                  await refreshCatalog();
+                }}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
 
       <div className="card table-wrap">
         <table className="data-table">
           <thead>
             <tr>
-              <th>Filter Type</th>
-              <th>Value</th>
+              <th>Filter Group</th>
+              <th>Option Value</th>
+              <th>Slug</th>
               <th>Action</th>
             </tr>
           </thead>
           <tbody>
             {filterOptions.map((fo) => (
               <tr key={fo.id}>
-                <td><span className="badge" style={{ background: '#f1f5f9' }}>{fo.filter_type}</span></td>
+                <td><span className="badge" style={{ background: '#f1f5f9' }}>{fo.filter_name || fo.filter_type}</span></td>
                 <td><strong>{fo.value}</strong></td>
+                <td style={{ color: 'var(--text-muted)', fontSize: '0.82rem' }}>{fo.slug}</td>
                 <td>
                   <button
                     type="button"

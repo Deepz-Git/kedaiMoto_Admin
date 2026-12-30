@@ -5,7 +5,7 @@ import ProtectedRoute from './components/ProtectedRoute';
 import AdminLayout from './components/AdminLayout';
 import LoginPage from './pages/LoginPage';
 import AdminDashboardPage from './pages/admin/AdminDashboardPage';
-import { AdminCategoriesPage, AdminFiltersPage, AdminProductsPage } from './pages/admin/AdminCatalogPages';
+import { AdminCategoriesPage, AdminFiltersPage, AdminProductsPage, AdminSubCategoriesPage } from './pages/admin/AdminCatalogPages';
 import {
   AdminCustomersPage,
   AdminEnquiriesPage,
@@ -28,6 +28,7 @@ export default function App() {
               <Route element={<AdminLayout />}>
                 <Route index element={<AdminDashboardPage />} />
                 <Route path="categories" element={<AdminCategoriesPage />} />
+                <Route path="subcategories" element={<AdminSubCategoriesPage />} />
                 <Route path="products" element={<AdminProductsPage />} />
                 <Route path="inventory" element={<AdminInventoryPage />} />
                 <Route path="filters" element={<AdminFiltersPage />} />

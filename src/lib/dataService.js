@@ -1,49 +1,26 @@
-import { isSupabaseConfigured, supabase } from './supabase';
-import {
-  INITIAL_CATEGORIES,
-  INITIAL_CUSTOMERS,
-  INITIAL_FILTER_OPTIONS,
-  INITIAL_ORDERS,
-  INITIAL_PRODUCTS,
-  INITIAL_PROMOTIONS,
-  INITIAL_SITE_CONTENT,
-  INITIAL_SUB_CATEGORIES,
-} from './seedData';
-import api from './api';
+import { apiRequest, getAuthToken, unwrapData } from './apiClient';
+import { INITIAL_PROMOTIONS, INITIAL_SITE_CONTENT } from './seedData';
 
-const STORE_KEY = 'tl88_store_v2';
+const LOCAL_EXTRAS_KEY = 'tl88_admin_extras_v1';
 
-function loadLocalStore() {
+function loadExtras() {
   try {
-    const raw = localStorage.getItem(STORE_KEY);
+    const raw = localStorage.getItem(LOCAL_EXTRAS_KEY);
     if (raw) return JSON.parse(raw);
   } catch {
-    // ignore corrupted local storage
+    // ignore
   }
-  const initial = {
-    categories: INITIAL_CATEGORIES,
-    sub_categories: INITIAL_SUB_CATEGORIES,
-    filter_options: INITIAL_FILTER_OPTIONS,
-    products: INITIAL_PRODUCTS,
-    product_reviews: [],
+  const init = {
     promotions: INITIAL_PROMOTIONS,
-    stock_movements: [],
-    customers: INITIAL_CUSTOMERS,
-    orders: INITIAL_ORDERS,
     enquiries: [],
     site_content: INITIAL_SITE_CONTENT,
-    activity_logs: [],
   };
-  localStorage.setItem(STORE_KEY, JSON.stringify(initial));
-  return initial;
+  localStorage.setItem(LOCAL_EXTRAS_KEY, JSON.stringify(init));
+  return init;
 }
 
-function saveLocalStore(store) {
-  localStorage.setItem(STORE_KEY, JSON.stringify(store));
-}
-
-function uid(prefix) {
-  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+function saveExtras(data) {
+  localStorage.setItem(LOCAL_EXTRAS_KEY, JSON.stringify(data));
 }
 
 export function slugify(text) {
@@ -53,19 +30,6 @@ export function slugify(text) {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
 }
-function mapCategory(category) {
-  return {
-    id: category.id,
-    name: category.name,
-    slug: category.slug,
-    description: category.description || '',
-    image_url: '',
-    sort_order: 0,
-    is_active: true,
-    created_at: category.createdAt,
-    updated_at: category.updatedAt,
-  };
-}
 
 export function computeDiscountPercent(price, oldPrice) {
   const p = Number(price);
@@ -74,16 +38,7 @@ export function computeDiscountPercent(price, oldPrice) {
   return Math.round(((o - p) / o) * 100);
 }
 
-export async function uploadMediaFile(file, folder = 'products') {
-  if (isSupabaseConfigured && supabase) {
-    const ext = file.name.split('.').pop() || 'png';
-    const path = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-    const { error } = await supabase.storage.from('store-media').upload(path, file);
-    if (error) throw new Error(error.message);
-    const { data } = supabase.storage.from('store-media').getPublicUrl(path);
-    return data.publicUrl;
-  }
-
+export async function uploadMediaFile(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result);
@@ -92,569 +47,386 @@ export async function uploadMediaFile(file, folder = 'products') {
   });
 }
 
-export async function logActivity(actorEmail, action, entityType, details) {
-  const entry = {
-    id: uid('log'),
-    actor_email: actorEmail || 'admin@kedaimotorrs.my',
-    action,
-    entity_type: entityType,
-    details,
-    created_at: new Date().toISOString(),
+// ============================================================================
+// NORMALIZERS (Backend camelCase -> UI fields)
+// ============================================================================
+function normalizeCategory(c) {
+  return {
+    id: c.id,
+    name: c.name || '',
+    slug: c.slug || slugify(c.name),
+    description: c.description || '',
+    image_url: c.image_url || c.imageUrl || c.image || '',
+    sort_order: c.sort_order ?? c.sortOrder ?? 0,
+    is_active: c.is_active ?? c.isActive ?? true,
   };
+}
 
-  if (isSupabaseConfigured && supabase) {
-    await supabase.from('activity_logs').insert([
-      {
-        actor_email: entry.actor_email,
-        action: entry.action,
-        entity_type: entry.entity_type,
-        details: entry.details,
-      },
-    ]);
-    return;
-  }
+function normalizeSubCategory(s) {
+  return {
+    id: s.id,
+    category_id: s.categoryId ?? s.category_id ?? s.Category?.id ?? '',
+    name: s.name || '',
+    slug: s.slug || slugify(s.name),
+    sort_order: s.sort_order ?? s.sortOrder ?? 0,
+    is_active: s.is_active ?? s.isActive ?? true,
+  };
+}
 
-  const store = loadLocalStore();
-  store.activity_logs = [entry, ...store.activity_logs].slice(0, 150);
-  saveLocalStore(store);
+function normalizeProduct(p) {
+  const images = Array.isArray(p.images)
+    ? p.images
+    : p.imageUrl
+      ? [p.imageUrl]
+      : p.image
+        ? [p.image]
+        : [];
+  return {
+    id: p.id,
+    name: p.name || '',
+    slug: p.slug || slugify(p.name),
+    brand: p.brand || '',
+    sku: p.sku || `SKU-${p.id}`,
+    category_id: p.categoryId ?? p.category_id ?? p.Category?.id ?? '',
+    sub_category_id: p.subCategoryId ?? p.sub_category_id ?? p.SubCategory?.id ?? '',
+    product_type: p.productType ?? p.product_type ?? '',
+    price: Number(p.price || 0),
+    old_price: p.oldPrice ?? p.old_price ?? null,
+    stock: Number(p.stockQuantity ?? p.stock ?? p.Inventory?.quantity ?? 0),
+    low_stock_threshold: Number(p.lowStockThreshold ?? p.low_stock_threshold ?? 5),
+    sales_count: Number(p.salesCount ?? p.sales_count ?? 0),
+    images,
+    short_description: p.shortDescription ?? p.short_description ?? p.description ?? '',
+    detailed_description: p.detailedDescription ?? p.detailed_description ?? p.description ?? '',
+    features: Array.isArray(p.features) ? p.features : [],
+    specifications: Array.isArray(p.specifications) ? p.specifications : [],
+    material_build: p.materialBuild ?? p.material_build ?? '',
+    compatible_brands: Array.isArray(p.compatibleBrands) ? p.compatibleBrands : p.compatible_brands || [],
+    compatible_models: Array.isArray(p.compatibleModels) ? p.compatibleModels : p.compatible_models || [],
+    year_compatibility: p.yearCompatibility ?? p.year_compatibility ?? '',
+    installation_info: p.installationInfo ?? p.installation_info ?? '',
+    box_contents: p.boxContents ?? p.box_contents ?? '',
+    warranty: p.warranty ?? '',
+    gender: p.gender ?? '',
+    riding_style: p.ridingStyle ?? p.riding_style ?? '',
+    colour_design: p.colourDesign ?? p.colour_design ?? '',
+    is_featured: Boolean(p.isFeatured ?? p.is_featured ?? false),
+    is_new_arrival: Boolean(p.isNewArrival ?? p.is_new_arrival ?? false),
+    is_best_seller: Boolean(p.isBestSeller ?? p.is_best_seller ?? false),
+    is_visible: p.isVisible ?? p.is_visible ?? true,
+    created_at: p.createdAt ?? p.created_at ?? new Date().toISOString(),
+  };
+}
+
+function toDisplayOrderStatus(status) {
+  const s = String(status || 'PENDING').toUpperCase();
+  if (s === 'DELIVERED') return 'Delivered';
+  if (s === 'PROCESSING') return 'Processing';
+  if (s === 'CONFIRMED') return 'Confirmed';
+  if (s === 'SHIPPED') return 'Shipped';
+  if (s === 'CANCELLED') return 'Cancelled';
+  return 'Pending';
+}
+
+function toApiOrderStatus(status) {
+  return String(status || 'PENDING').toUpperCase();
+}
+
+function toDisplayPaymentStatus(status) {
+  const s = String(status || 'PENDING').toUpperCase();
+  if (s === 'PAID') return 'Paid';
+  if (s === 'FAILED') return 'Failed';
+  if (s === 'REFUNDED') return 'Refunded';
+  return 'Pending';
+}
+
+function toApiPaymentStatus(status) {
+  return String(status || 'PENDING').toUpperCase();
+}
+
+function normalizeOrder(o) {
+  const rawItems = o.items || o.OrderItems || o.orderItems || [];
+  const items = rawItems.map((it) => ({
+    product_id: it.productId ?? it.product_id ?? it.Product?.id,
+    name: it.Product?.name || it.productName || it.name || `Product #${it.productId || ''}`,
+    sku: it.Product?.sku || it.sku || '',
+    price: Number(it.price ?? it.unitPrice ?? it.Product?.price ?? 0),
+    quantity: Number(it.quantity || 1),
+  }));
+
+  return {
+    id: o.id,
+    order_number: o.orderNumber ?? o.order_number ?? `ORD-${o.id}`,
+    customer_id: o.customerId ?? o.customer_id ?? o.Customer?.id ?? null,
+    customer_name: o.Customer?.name || o.customerName || o.customer_name || o.customer?.name || 'Customer',
+    customer_phone: o.Customer?.phone || o.customerPhone || o.customer_phone || o.customer?.phone || '—',
+    customer_email: o.Customer?.email || o.customerEmail || o.customer_email || '',
+    shipping_address: o.shippingAddress ?? o.shipping_address ?? '',
+    items,
+    total_amount: Number(o.totalAmount ?? o.total_amount ?? 0),
+    payment_method: o.paymentMethod ?? o.payment_method ?? 'Online / Bank Transfer',
+    order_status: toDisplayOrderStatus(o.orderStatus ?? o.order_status),
+    payment_status: toDisplayPaymentStatus(o.paymentStatus ?? o.payment_status),
+    created_at: o.createdAt ?? o.created_at ?? new Date().toISOString(),
+  };
+}
+
+function normalizeCustomer(c) {
+  return {
+    id: c.id,
+    full_name: c.name || c.full_name || 'Customer',
+    phone: c.phone || '—',
+    email: c.email || '',
+    address: c.address || '',
+    created_at: c.createdAt ?? c.created_at ?? new Date().toISOString(),
+  };
 }
 
 // ============================================================================
-// FETCH ALL STORE DATA
+// FETCH ALL ADMIN STORE DATA
 // ============================================================================
-
 export async function fetchAllStoreData() {
-  // Fetch categories from our Express backend
-  const categoryResponse = await api.get('/admin/categories');
-
-  const categories = (
-    categoryResponse.data.categories || []
-  ).map(mapCategory);
-
-  // Keep other existing data sources unchanged for now
-  if (isSupabaseConfigured && supabase) {
-    const [
-      subRes,
-      foRes,
-      prodRes,
-      revRes,
-      promoRes,
-      siteRes,
-    ] = await Promise.all([
-      supabase.from('sub_categories').select('*').order('sort_order'),
-      supabase.from('filter_options').select('*').order('sort_order'),
-      supabase.from('products').select('*').order('created_at', { ascending: false }),
-      supabase.from('product_reviews').select('*').order('created_at', { ascending: false }),
-      supabase.from('promotions').select('*').order('created_at', { ascending: false }),
-      supabase.from('site_content').select('*').eq('id', 'main').maybeSingle(),
-    ]);
-
+  if (!getAuthToken()) {
+    const extras = loadExtras();
     return {
-      categories,
-      sub_categories: subRes.data || [],
-      filter_options: foRes.data || [],
-      products: prodRes.data || [],
-      product_reviews: revRes.data || [],
-      promotions: promoRes.data || [],
-      site_content: siteRes.data || INITIAL_SITE_CONTENT,
+      categories: [],
+      sub_categories: [],
+      filter_options: [],
+      filters: [],
+      products: [],
+      product_reviews: [],
+      promotions: extras.promotions,
+      site_content: extras.site_content,
     };
   }
 
-  const store = loadLocalStore();
+  const [catRes, subRes, prodRes, filterRes] = await Promise.all([
+    apiRequest('/api/admin/categories'),
+    apiRequest('/api/admin/subcategories'),
+    apiRequest('/api/admin/products'),
+    apiRequest('/api/admin/filters'),
+  ]);
 
+  const categories = unwrapData(catRes, []).map(normalizeCategory);
+  const sub_categories = unwrapData(subRes, []).map(normalizeSubCategory);
+  const products = unwrapData(prodRes, []).map(normalizeProduct);
+  const rawFilters = unwrapData(filterRes, []);
+
+  // Fetch options for each filter group
+  const optionsLists = await Promise.all(
+    rawFilters.map(async (f) => {
+      try {
+        const optRes = await apiRequest(`/api/admin/filters/${f.id}/options`);
+        return unwrapData(optRes, []).map((opt) => ({
+          id: opt.id,
+          filter_id: f.id,
+          filter_name: f.name,
+          filter_type: f.slug || slugify(f.name),
+          value: opt.value,
+          slug: opt.slug || slugify(opt.value),
+          is_active: true,
+        }));
+      } catch {
+        return [];
+      }
+    })
+  );
+
+  const extras = loadExtras();
   return {
     categories,
-    sub_categories: store.sub_categories,
-    filter_options: store.filter_options,
-    products: store.products,
-    product_reviews: store.product_reviews,
-    promotions: store.promotions,
-    site_content: store.site_content,
+    sub_categories,
+    filters: rawFilters,
+    filter_options: optionsLists.flat(),
+    products,
+    product_reviews: [],
+    promotions: extras.promotions,
+    site_content: extras.site_content,
   };
 }
 
-
 export async function fetchAdminPrivateData() {
-  if (isSupabaseConfigured && supabase) {
-    const [ordRes, custRes, enqRes, movRes, logRes] = await Promise.all([
-      supabase.from('orders').select('*').order('created_at', { ascending: false }),
-      supabase.from('customers').select('*').order('created_at', { ascending: false }),
-      supabase.from('enquiries').select('*').order('created_at', { ascending: false }),
-      supabase.from('stock_movements').select('*').order('created_at', { ascending: false }),
-      supabase.from('activity_logs').select('*').order('created_at', { ascending: false }).limit(100),
-    ]);
-
+  const extras = loadExtras();
+  if (!getAuthToken()) {
     return {
-      orders: ordRes.data || [],
-      customers: custRes.data || [],
-      enquiries: enqRes.data || [],
-      stock_movements: movRes.data || [],
-      activity_logs: logRes.data || [],
+      orders: [],
+      customers: [],
+      inventory: [],
+      enquiries: extras.enquiries,
+      stock_movements: [],
+      activity_logs: [],
     };
   }
 
-  const store = loadLocalStore();
+  const [ordRes, custRes, invRes] = await Promise.all([
+    apiRequest('/api/admin/orders').catch(() => []),
+    apiRequest('/api/admin/customers').catch(() => []),
+    apiRequest('/api/admin/inventory').catch(() => []),
+  ]);
+
+  const orders = unwrapData(ordRes, []).map(normalizeOrder);
+  const customers = unwrapData(custRes, []).map(normalizeCustomer);
+  const inventory = unwrapData(invRes, []);
+
   return {
-    orders: store.orders,
-    customers: store.customers,
-    enquiries: store.enquiries,
-    stock_movements: store.stock_movements,
-    activity_logs: store.activity_logs,
+    orders,
+    customers,
+    inventory,
+    enquiries: extras.enquiries,
+    stock_movements: [],
+    activity_logs: [],
   };
+}
+
+export async function fetchProductStockHistory(productId) {
+  const res = await apiRequest(`/api/admin/inventory/history/${productId}`);
+  return unwrapData(res, []);
 }
 
 // ============================================================================
-// CATEGORIES & SUB-CATEGORIES CRUD
-
-export async function saveCategory(payload, actorEmail) {
-  const categoryData = {
-    name: payload.name.trim(),
-  };
-
-  let response;
-
-  if (payload.id) {
-    response = await api.put(
-      `/admin/categories/${payload.id}`,
-      categoryData
-    );
-  } else {
-    response = await api.post(
-      '/admin/categories',
-      categoryData
-    );
-  }
-
-  return mapCategory(
-    response.data.category || response.data
-  );
-}
-
-export async function deleteCategory(id, name, actorEmail) {
-  await api.delete(`/admin/categories/${id}`);
-}
-export async function saveSubCategory(payload, actorEmail) {
-  const clean = {
-    ...payload,
+// CATEGORIES & SUB-CATEGORIES CRUD (Admin API)
+// ============================================================================
+export async function saveCategory(payload) {
+  const body = {
+    name: payload.name,
     slug: payload.slug || slugify(payload.name),
   };
-
-  if (isSupabaseConfigured && supabase) {
-    if (clean.id) {
-      const { data, error } = await supabase.from('sub_categories').update(clean).eq('id', clean.id).select().single();
-      if (error) throw new Error(error.message);
-      return data;
-    }
-    const { data, error } = await supabase.from('sub_categories').insert([clean]).select().single();
-    if (error) throw new Error(error.message);
-    await logActivity(actorEmail, 'Added Subcategory', 'sub_category', clean.name);
-    return data;
+  if (payload.id) {
+    const res = await apiRequest(`/api/admin/categories/${payload.id}`, { method: 'PUT', body });
+    return normalizeCategory(unwrapData(res, { ...payload, ...body }));
   }
+  const res = await apiRequest('/api/admin/categories', { method: 'POST', body });
+  return normalizeCategory(unwrapData(res, { ...payload, ...body }));
+}
 
-  const store = loadLocalStore();
-  if (clean.id) {
-    store.sub_categories = store.sub_categories.map((s) => (s.id === clean.id ? { ...s, ...clean } : s));
-  } else {
-    clean.id = uid('sub');
-    store.sub_categories = [...store.sub_categories, clean];
+export async function deleteCategory(id) {
+  await apiRequest(`/api/admin/categories/${id}`, { method: 'DELETE' });
+}
+
+export async function saveSubCategory(payload) {
+  const body = {
+    name: payload.name,
+    slug: payload.slug || slugify(payload.name),
+    categoryId: Number(payload.category_id),
+  };
+  if (payload.id) {
+    const res = await apiRequest(`/api/admin/subcategories/${payload.id}`, { method: 'PUT', body });
+    return normalizeSubCategory(unwrapData(res, { ...payload, ...body }));
   }
-  saveLocalStore(store);
-  await logActivity(actorEmail, 'Saved Subcategory', 'sub_category', clean.name);
-  return clean;
+  const res = await apiRequest('/api/admin/subcategories', { method: 'POST', body });
+  return normalizeSubCategory(unwrapData(res, { ...payload, ...body }));
 }
 
 export async function deleteSubCategory(id) {
-  if (isSupabaseConfigured && supabase) {
-    const { error } = await supabase.from('sub_categories').delete().eq('id', id);
-    if (error) throw new Error(error.message);
-    return;
-  }
-  const store = loadLocalStore();
-  store.sub_categories = store.sub_categories.filter((s) => s.id !== id);
-  saveLocalStore(store);
+  await apiRequest(`/api/admin/subcategories/${id}`, { method: 'DELETE' });
 }
 
 // ============================================================================
-// FILTER OPTIONS CRUD
+// FILTERS & FILTER OPTIONS CRUD (Admin API)
 // ============================================================================
+export async function saveFilterGroup(name, id) {
+  const body = { name, slug: slugify(name) };
+  if (id) {
+    return apiRequest(`/api/admin/filters/${id}`, { method: 'PUT', body });
+  }
+  return apiRequest('/api/admin/filters', { method: 'POST', body });
+}
+
+export async function deleteFilterGroup(id) {
+  await apiRequest(`/api/admin/filters/${id}`, { method: 'DELETE' });
+}
+
 export async function saveFilterOption(payload) {
-  if (isSupabaseConfigured && supabase) {
-    if (payload.id) {
-      const { data, error } = await supabase.from('filter_options').update(payload).eq('id', payload.id).select().single();
-      if (error) throw new Error(error.message);
-      return data;
-    }
-    const { data, error } = await supabase.from('filter_options').insert([payload]).select().single();
-    if (error) throw new Error(error.message);
-    return data;
-  }
-  const store = loadLocalStore();
+  const body = {
+    value: payload.value,
+    slug: payload.slug || slugify(payload.value),
+  };
   if (payload.id) {
-    store.filter_options = store.filter_options.map((f) => (f.id === payload.id ? { ...f, ...payload } : f));
-  } else {
-    payload.id = uid('fo');
-    store.filter_options = [...store.filter_options, payload];
+    return apiRequest(`/api/admin/filters/options/${payload.id}`, { method: 'PUT', body });
   }
-  saveLocalStore(store);
-  return payload;
+  return apiRequest(`/api/admin/filters/${payload.filter_id}/options`, { method: 'POST', body });
 }
 
 export async function deleteFilterOption(id) {
-  if (isSupabaseConfigured && supabase) {
-    const { error } = await supabase.from('filter_options').delete().eq('id', id);
-    if (error) throw new Error(error.message);
-    return;
-  }
-  const store = loadLocalStore();
-  store.filter_options = store.filter_options.filter((f) => f.id !== id);
-  saveLocalStore(store);
+  await apiRequest(`/api/admin/filters/options/${id}`, { method: 'DELETE' });
 }
 
 // ============================================================================
-// PRODUCTS & INVENTORY CRUD
+// PRODUCTS CRUD (Admin API)
 // ============================================================================
-export async function saveProduct(payload, actorEmail) {
-  const clean = {
-    ...payload,
-    slug: payload.slug || `${slugify(payload.name)}-${slugify(payload.sku)}`,
+export async function saveProduct(payload) {
+  const body = {
+    name: payload.name,
+    slug: payload.slug || slugify(payload.name),
     price: Number(payload.price),
-    old_price: payload.old_price ? Number(payload.old_price) : null,
-    stock: Number(payload.stock || 0),
-    low_stock_threshold: Number(payload.low_stock_threshold ?? 5),
-    updated_at: new Date().toISOString(),
+    categoryId: Number(payload.category_id),
+    ...(payload.sub_category_id ? { subCategoryId: Number(payload.sub_category_id) } : {}),
+    stockQuantity: Number(payload.stock ?? 0),
+    description: payload.detailed_description || payload.short_description || '',
+    brand: payload.brand || undefined,
+    sku: payload.sku || undefined,
   };
 
-  if (isSupabaseConfigured && supabase) {
-    if (clean.id) {
-      const { data, error } = await supabase.from('products').update(clean).eq('id', clean.id).select().single();
-      if (error) throw new Error(error.message);
-      await logActivity(actorEmail, 'Updated Product', 'product', `${clean.name} (${clean.sku})`);
-      return data;
-    }
-    const { data, error } = await supabase.from('products').insert([clean]).select().single();
-    if (error) throw new Error(error.message);
-    await logActivity(actorEmail, 'Created Product', 'product', `${clean.name} (${clean.sku})`);
-    return data;
+  if (payload.id) {
+    const res = await apiRequest(`/api/admin/products/${payload.id}`, { method: 'PUT', body });
+    return normalizeProduct(unwrapData(res, payload));
   }
-
-  const store = loadLocalStore();
-  if (clean.id) {
-    store.products = store.products.map((p) => (p.id === clean.id ? { ...p, ...clean } : p));
-  } else {
-    clean.id = uid('prod');
-    clean.sales_count = 0;
-    clean.created_at = new Date().toISOString();
-    store.products = [clean, ...store.products];
-  }
-  saveLocalStore(store);
-  await logActivity(actorEmail, payload.id ? 'Updated Product' : 'Created Product', 'product', `${clean.name} (${clean.sku})`);
-  return clean;
+  const res = await apiRequest('/api/admin/products', { method: 'POST', body });
+  return normalizeProduct(unwrapData(res, payload));
 }
 
-export async function deleteProduct(id, name, actorEmail) {
-  if (isSupabaseConfigured && supabase) {
-    const { error } = await supabase.from('products').delete().eq('id', id);
-    if (error) throw new Error(error.message);
-    await logActivity(actorEmail, 'Deleted Product', 'product', name);
-    return;
-  }
-  const store = loadLocalStore();
-  store.products = store.products.filter((p) => p.id !== id);
-  saveLocalStore(store);
-  await logActivity(actorEmail, 'Deleted Product', 'product', name);
-}
-
-export async function adjustProductStock(product, delta, reason, actorEmail) {
-  const previousStock = Number(product.stock || 0);
-  const newStock = Math.max(0, previousStock + Number(delta));
-
-  const movement = {
-    id: uid('mov'),
-    product_id: product.id,
-    product_name: product.name,
-    change_qty: Number(delta),
-    previous_stock: previousStock,
-    new_stock: newStock,
-    reason: reason || 'Manual stock adjustment',
-    actor_email: actorEmail || 'admin',
-    created_at: new Date().toISOString(),
-  };
-
-  if (isSupabaseConfigured && supabase) {
-    const { error: uErr } = await supabase.from('products').update({ stock: newStock }).eq('id', product.id);
-    if (uErr) throw new Error(uErr.message);
-    await supabase.from('stock_movements').insert([
-      {
-        product_id: movement.product_id,
-        product_name: movement.product_name,
-        change_qty: movement.change_qty,
-        previous_stock: movement.previous_stock,
-        new_stock: movement.new_stock,
-        reason: movement.reason,
-        actor_email: movement.actor_email,
-      },
-    ]);
-    await logActivity(actorEmail, 'Adjusted Stock', 'inventory', `${product.name}: ${previousStock} -> ${newStock}`);
-    return newStock;
-  }
-
-  const store = loadLocalStore();
-  store.products = store.products.map((p) => (p.id === product.id ? { ...p, stock: newStock } : p));
-  store.stock_movements = [movement, ...store.stock_movements];
-  saveLocalStore(store);
-  await logActivity(actorEmail, 'Adjusted Stock', 'inventory', `${product.name}: ${previousStock} -> ${newStock}`);
-  return newStock;
+export async function deleteProduct(id) {
+  await apiRequest(`/api/admin/products/${id}`, { method: 'DELETE' });
 }
 
 // ============================================================================
-// PROMOTIONS CRUD
+// ORDERS & CUSTOMERS (Admin API)
 // ============================================================================
-export async function savePromotion(payload, actorEmail) {
+export async function updateOrderStatus(order, nextOrderStatus, nextPaymentStatus) {
+  const res = await apiRequest(`/api/admin/orders/${order.id}/status`, {
+    method: 'PATCH',
+    body: {
+      orderStatus: toApiOrderStatus(nextOrderStatus),
+      paymentStatus: toApiPaymentStatus(nextPaymentStatus),
+    },
+  });
+  return res;
+}
+
+export async function deleteOrder(id) {
+  await apiRequest(`/api/admin/orders/${id}`, { method: 'DELETE' });
+}
+
+export async function deleteCustomer(id) {
+  await apiRequest(`/api/admin/customers/${id}`, { method: 'DELETE' });
+}
+
+// ============================================================================
+// PROMOTIONS & ENQUIRIES (Local fallback until backend adds endpoints)
+// ============================================================================
+export async function savePromotion(payload) {
+  const extras = loadExtras();
   const clean = { ...payload };
-  if (isSupabaseConfigured && supabase) {
-    if (clean.id) {
-      const { data, error } = await supabase.from('promotions').update(clean).eq('id', clean.id).select().single();
-      if (error) throw new Error(error.message);
-      await logActivity(actorEmail, 'Updated Promotion', 'promotion', clean.title);
-      return data;
-    }
-    const { data, error } = await supabase.from('promotions').insert([clean]).select().single();
-    if (error) throw new Error(error.message);
-    await logActivity(actorEmail, 'Created Promotion', 'promotion', clean.title);
-    return data;
-  }
-
-  const store = loadLocalStore();
   if (clean.id) {
-    store.promotions = store.promotions.map((p) => (p.id === clean.id ? { ...p, ...clean } : p));
+    extras.promotions = extras.promotions.map((p) => (p.id === clean.id ? { ...p, ...clean } : p));
   } else {
-    clean.id = uid('promo');
-    clean.created_at = new Date().toISOString();
-    store.promotions = [clean, ...store.promotions];
+    clean.id = `promo-${Date.now()}`;
+    extras.promotions = [clean, ...extras.promotions];
   }
-  saveLocalStore(store);
-  await logActivity(actorEmail, payload.id ? 'Updated Promotion' : 'Created Promotion', 'promotion', clean.title);
+  saveExtras(extras);
   return clean;
 }
 
-export async function deletePromotion(id, title, actorEmail) {
-  if (isSupabaseConfigured && supabase) {
-    const { error } = await supabase.from('promotions').delete().eq('id', id);
-    if (error) throw new Error(error.message);
-    await logActivity(actorEmail, 'Deleted Promotion', 'promotion', title);
-    return;
-  }
-  const store = loadLocalStore();
-  store.promotions = store.promotions.filter((p) => p.id !== id);
-  saveLocalStore(store);
-  await logActivity(actorEmail, 'Deleted Promotion', 'promotion', title);
+export async function deletePromotion(id) {
+  const extras = loadExtras();
+  extras.promotions = extras.promotions.filter((p) => p.id !== id);
+  saveExtras(extras);
 }
 
-// ============================================================================
-// ORDERS, CUSTOMERS, ENQUIRIES, REVIEWS, SITE CONTENT
-// ============================================================================
-export async function submitOrder(orderPayload) {
-  const orderNumber = `TL88-${Date.now().toString().slice(-6)}`;
-  const record = {
-    ...orderPayload,
-    order_number: orderNumber,
-    order_status: 'Pending',
-    payment_status: orderPayload.payment_status || 'Pending',
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  };
-
-  if (isSupabaseConfigured && supabase) {
-    const { data: cust } = await supabase
-      .from('customers')
-      .insert([
-        {
-          full_name: orderPayload.customer_name,
-          phone: orderPayload.customer_phone,
-          email: orderPayload.customer_email || null,
-          address: orderPayload.shipping_address,
-        },
-      ])
-      .select()
-      .maybeSingle();
-
-    const { data, error } = await supabase
-      .from('orders')
-      .insert([{ ...record, customer_id: cust?.id || null }])
-      .select()
-      .single();
-    if (error) throw new Error(error.message);
-    return data;
-  }
-
-  const store = loadLocalStore();
-  const custId = uid('cust');
-  const existingCust = store.customers.find((c) => c.phone === orderPayload.customer_phone);
-  if (!existingCust) {
-    store.customers = [
-      {
-        id: custId,
-        full_name: orderPayload.customer_name,
-        phone: orderPayload.customer_phone,
-        email: orderPayload.customer_email || '',
-        address: orderPayload.shipping_address,
-        created_at: new Date().toISOString(),
-      },
-      ...store.customers,
-    ];
-  }
-  record.id = uid('ord');
-  record.customer_id = existingCust ? existingCust.id : custId;
-  store.orders = [record, ...store.orders];
-  saveLocalStore(store);
-  return record;
-}
-
-export async function updateOrderStatus(order, nextOrderStatus, nextPaymentStatus, actorEmail) {
-  const wasConfirmed = ['Confirmed', 'Processing', 'Shipped', 'Delivered'].includes(order.order_status);
-  const willBeConfirmed = ['Confirmed', 'Processing', 'Shipped', 'Delivered'].includes(nextOrderStatus);
-
-  if (isSupabaseConfigured && supabase) {
-    const { data, error } = await supabase
-      .from('orders')
-      .update({
-        order_status: nextOrderStatus,
-        payment_status: nextPaymentStatus,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', order.id)
-      .select()
-      .single();
-    if (error) throw new Error(error.message);
-
-    // Deduct stock once when transitioning from Pending to Confirmed/Processing/etc.
-    if (!wasConfirmed && willBeConfirmed && Array.isArray(order.items)) {
-      for (const item of order.items) {
-        const { data: prod } = await supabase.from('products').select('*').eq('id', item.product_id).maybeSingle();
-        if (prod) {
-          await adjustProductStock(prod, -Number(item.quantity), `Order ${order.order_number} confirmed`, actorEmail);
-        }
-      }
-    }
-    await logActivity(actorEmail, 'Updated Order', 'order', `${order.order_number} -> ${nextOrderStatus}`);
-    return data;
-  }
-
-  const store = loadLocalStore();
-  store.orders = store.orders.map((o) =>
-    o.id === order.id
-      ? {
-          ...o,
-          order_status: nextOrderStatus,
-          payment_status: nextPaymentStatus,
-          updated_at: new Date().toISOString(),
-        }
-      : o
-  );
-
-  if (!wasConfirmed && willBeConfirmed && Array.isArray(order.items)) {
-    for (const item of order.items) {
-      const prod = store.products.find((p) => p.id === item.product_id);
-      if (prod) {
-        const prev = Number(prod.stock || 0);
-        const next = Math.max(0, prev - Number(item.quantity));
-        prod.stock = next;
-        prod.sales_count = Number(prod.sales_count || 0) + Number(item.quantity);
-        store.stock_movements = [
-          {
-            id: uid('mov'),
-            product_id: prod.id,
-            product_name: prod.name,
-            change_qty: -Number(item.quantity),
-            previous_stock: prev,
-            new_stock: next,
-            reason: `Order ${order.order_number} confirmed`,
-            actor_email: actorEmail || 'admin',
-            created_at: new Date().toISOString(),
-          },
-          ...store.stock_movements,
-        ];
-      }
-    }
-  }
-  saveLocalStore(store);
-  await logActivity(actorEmail, 'Updated Order', 'order', `${order.order_number} -> ${nextOrderStatus}`);
-  return { ...order, order_status: nextOrderStatus, payment_status: nextPaymentStatus };
-}
-
-export async function submitEnquiry(payload) {
-  const record = {
-    ...payload,
-    status: 'New',
-    admin_notes: '',
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  };
-
-  if (isSupabaseConfigured && supabase) {
-    const { data, error } = await supabase.from('enquiries').insert([record]).select().single();
-    if (error) throw new Error(error.message);
-    return data;
-  }
-
-  const store = loadLocalStore();
-  record.id = uid('enq');
-  store.enquiries = [record, ...store.enquiries];
-  saveLocalStore(store);
-  return record;
-}
-
-export async function updateEnquiry(id, status, adminNotes, actorEmail) {
-  if (isSupabaseConfigured && supabase) {
-    const { data, error } = await supabase
-      .from('enquiries')
-      .update({ status, admin_notes: adminNotes, updated_at: new Date().toISOString() })
-      .eq('id', id)
-      .select()
-      .single();
-    if (error) throw new Error(error.message);
-    await logActivity(actorEmail, 'Updated Enquiry', 'enquiry', `Status -> ${status}`);
-    return data;
-  }
-
-  const store = loadLocalStore();
-  store.enquiries = store.enquiries.map((e) =>
+export async function updateEnquiry(id, status, adminNotes) {
+  const extras = loadExtras();
+  extras.enquiries = extras.enquiries.map((e) =>
     e.id === id ? { ...e, status, admin_notes: adminNotes, updated_at: new Date().toISOString() } : e
   );
-  saveLocalStore(store);
-  await logActivity(actorEmail, 'Updated Enquiry', 'enquiry', `Status -> ${status}`);
-}
-
-export async function submitReview(payload) {
-  const record = {
-    ...payload,
-    is_approved: true,
-    created_at: new Date().toISOString(),
-  };
-  if (isSupabaseConfigured && supabase) {
-    const { data, error } = await supabase.from('product_reviews').insert([record]).select().single();
-    if (error) throw new Error(error.message);
-    return data;
-  }
-  const store = loadLocalStore();
-  record.id = uid('rev');
-  store.product_reviews = [record, ...store.product_reviews];
-  saveLocalStore(store);
-  return record;
-}
-
-export async function saveSiteContent(payload, actorEmail) {
-  const clean = { ...payload, id: 'main', updated_at: new Date().toISOString() };
-  if (isSupabaseConfigured && supabase) {
-    const { data, error } = await supabase.from('site_content').upsert([clean]).select().single();
-    if (error) throw new Error(error.message);
-    await logActivity(actorEmail, 'Updated Site Content', 'site_content', 'Updated storefront configuration');
-    return data;
-  }
-
-  const store = loadLocalStore();
-  store.site_content = clean;
-  saveLocalStore(store);
-  await logActivity(actorEmail, 'Updated Site Content', 'site_content', 'Updated storefront configuration');
-  return clean;
+  saveExtras(extras);
 }

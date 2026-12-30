@@ -3,6 +3,7 @@ import { Trash2 } from 'lucide-react';
 import {
   deletePromotion,
   fetchAdminPrivateData,
+  fetchProductStockHistory,
   savePromotion,
   updateEnquiry,
   updateOrderStatus,
@@ -11,26 +12,48 @@ import { useAuth } from '../../context/AuthContext';
 import { useStore } from '../../context/StoreContext';
 
 // ============================================================================
-// 1. INVENTORY MANAGEMENT (Automatic from Products & Orders)
+// 1. INVENTORY MANAGEMENT (Automatic from /api/admin/inventory & Orders)
 // ============================================================================
 export function AdminInventoryPage() {
   const { products, categories } = useStore();
-  const [movements, setMovements] = useState([]);
+  const [inventoryRows, setInventoryRows] = useState([]);
+  const [selectedProd, setSelectedProd] = useState(null);
+  const [history, setHistory] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
 
   useEffect(() => {
-    fetchAdminPrivateData().then((d) => setMovements(d.stock_movements || []));
+    fetchAdminPrivateData().then((d) => setInventoryRows(d.inventory || []));
   }, [products]);
 
-  const inStockCount = products.filter((p) => p.stock > (p.low_stock_threshold ?? 5)).length;
-  const lowStockCount = products.filter((p) => p.stock > 0 && p.stock <= (p.low_stock_threshold ?? 5)).length;
-  const outOfStockCount = products.filter((p) => p.stock <= 0).length;
+  async function loadHistory(product) {
+    setSelectedProd(product);
+    setHistoryLoading(true);
+    try {
+      const rows = await fetchProductStockHistory(product.id);
+      setHistory(rows);
+    } catch {
+      setHistory([]);
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
+
+  const enrichedProducts = products.map((p) => {
+    const inv = inventoryRows.find((r) => r.productId === p.id || r.Product?.id === p.id);
+    const liveStock = inv ? Number(inv.quantity ?? inv.stockQuantity ?? p.stock) : p.stock;
+    return { ...p, stock: liveStock };
+  });
+
+  const inStockCount = enrichedProducts.filter((p) => p.stock > (p.low_stock_threshold ?? 5)).length;
+  const lowStockCount = enrichedProducts.filter((p) => p.stock > 0 && p.stock <= (p.low_stock_threshold ?? 5)).length;
+  const outOfStockCount = enrichedProducts.filter((p) => p.stock <= 0).length;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '14px' }}>
         <div className="card">
           <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>Total Products</div>
-          <div style={{ fontSize: '1.45rem', fontWeight: 800 }}>{products.length}</div>
+          <div style={{ fontSize: '1.45rem', fontWeight: 800 }}>{enrichedProducts.length}</div>
         </div>
         <div className="card">
           <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>Healthy Stock</div>
@@ -50,7 +73,7 @@ export function AdminInventoryPage() {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
           <h2 style={{ fontSize: '1.1rem', fontWeight: 700 }}>Automatic Product Inventory</h2>
           <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-            Auto-synced from Products &amp; confirmed website Orders
+            Synced from /api/admin/inventory &amp; website Orders
           </span>
         </div>
         <table className="data-table">
@@ -58,13 +81,13 @@ export function AdminInventoryPage() {
             <tr>
               <th>Product</th>
               <th>Category</th>
-              <th>Sold Qty</th>
               <th>Current Stock</th>
               <th>Alert Status</th>
+              <th>History</th>
             </tr>
           </thead>
           <tbody>
-            {products.map((p) => {
+            {enrichedProducts.map((p) => {
               const cat = categories.find((c) => c.id === p.category_id);
               const isOut = p.stock <= 0;
               const isLow = p.stock > 0 && p.stock <= (p.low_stock_threshold ?? 5);
@@ -75,12 +98,16 @@ export function AdminInventoryPage() {
                     <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>{p.sku}</div>
                   </td>
                   <td>{cat?.name || '—'}</td>
-                  <td>{p.sales_count || 0}</td>
                   <td><strong>{p.stock}</strong></td>
                   <td>
                     <span className={`badge ${isOut ? 'badge-red' : isLow ? 'badge-amber' : 'badge-green'}`}>
                       {isOut ? 'Out of Stock' : isLow ? 'Low Stock' : 'Healthy'}
                     </span>
+                  </td>
+                  <td>
+                    <button type="button" className="btn btn-secondary" style={{ padding: '4px 10px', fontSize: '0.8rem' }} onClick={() => loadHistory(p)}>
+                      View History
+                    </button>
                   </td>
                 </tr>
               );
@@ -89,37 +116,37 @@ export function AdminInventoryPage() {
         </table>
       </div>
 
-      <div className="card table-wrap">
-        <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '12px' }}>Automatic Stock Movement History</h2>
-        {movements.length === 0 ? (
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
-            No automatic stock movements yet. Stock updates automatically when website orders are confirmed or delivered.
-          </p>
-        ) : (
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Date</th>
-                <th>Product</th>
-                <th>Change</th>
-                <th>Prev → New</th>
-                <th>Reason</th>
-              </tr>
-            </thead>
-            <tbody>
-              {movements.map((m) => (
-                <tr key={m.id}>
-                  <td>{new Date(m.created_at).toLocaleString()}</td>
-                  <td>{m.product_name}</td>
-                  <td><strong>{m.change_qty > 0 ? `+${m.change_qty}` : m.change_qty}</strong></td>
-                  <td>{m.previous_stock} → {m.new_stock}</td>
-                  <td>{m.reason}</td>
+      {selectedProd && (
+        <div className="card table-wrap">
+          <h2 style={{ fontSize: '1.05rem', fontWeight: 700, marginBottom: '12px' }}>
+            Stock History — {selectedProd.name}
+          </h2>
+          {historyLoading ? (
+            <p style={{ color: 'var(--text-muted)' }}>Loading stock history...</p>
+          ) : history.length === 0 ? (
+            <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>No stock history found for this product.</p>
+          ) : (
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Type</th>
+                  <th>Quantity</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
+              </thead>
+              <tbody>
+                {history.map((h, i) => (
+                  <tr key={h.id || i}>
+                    <td>{new Date(h.createdAt || h.created_at || Date.now()).toLocaleString()}</td>
+                    <td><span className="badge" style={{ background: '#f1f5f9' }}>{h.type || 'ADJUST'}</span></td>
+                    <td><strong>{h.quantity}</strong></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
     </div>
   );
 }

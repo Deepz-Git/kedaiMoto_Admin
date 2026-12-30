@@ -4,6 +4,7 @@ import {
   Boxes,
   CreditCard,
   FolderTree,
+  Layers,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -20,6 +21,7 @@ import { useAuth } from '../context/AuthContext';
 const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/categories', label: 'Categories', icon: FolderTree },
+  { to: '/subcategories', label: 'Sub Categories', icon: Layers },
   { to: '/products', label: 'Products', icon: Package },
   { to: '/inventory', label: 'Inventory', icon: Boxes },
   { to: '/filters', label: 'Filter Options', icon: SlidersHorizontal },
@@ -117,9 +119,7 @@ export default function AdminLayout() {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <span className={`badge ${isDemoMode ? 'badge-amber' : 'badge-green'}`}>
-              {isDemoMode ? 'Local Sync Mode' : 'Supabase Live'}
-            </span>
+            <span className="badge badge-green">Admin API Connected</span>
             <span className="badge badge-red">Admin</span>
           </div>
         </header>

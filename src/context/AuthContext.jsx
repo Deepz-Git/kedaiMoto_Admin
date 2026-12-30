@@ -1,81 +1,64 @@
-
 import { createContext, useContext, useEffect, useState } from 'react';
-import api from '../lib/api';
+import {
+  apiRequest,
+  clearAuthSession,
+  getAuthToken,
+  getStoredAdminUser,
+  setAuthSession,
+} from '../lib/apiClient';
 
 const AuthContext = createContext(null);
-
-const TOKEN_KEY = 'adminToken';
-const USER_KEY = 'adminUser';
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [staffProfile, setStaffProfile] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  // Restore admin session when the page refreshes
   useEffect(() => {
-    try {
-      const token = localStorage.getItem(TOKEN_KEY);
-      const savedUser = localStorage.getItem(USER_KEY);
-
-      if (token && savedUser) {
-        const parsedUser = JSON.parse(savedUser);
-        setUser(parsedUser);
-        setStaffProfile(parsedUser);
-      } else {
-        localStorage.removeItem(TOKEN_KEY);
-        localStorage.removeItem(USER_KEY);
-      }
-    } catch (error) {
-      localStorage.removeItem(TOKEN_KEY);
-      localStorage.removeItem(USER_KEY);
-    } finally {
-      setLoading(false);
+    const token = getAuthToken();
+    const storedUser = getStoredAdminUser();
+    if (token && storedUser) {
+      setUser(storedUser);
+      setStaffProfile(storedUser);
     }
+    setLoading(false);
   }, []);
 
-  // Admin login using backend API
   async function login(email, password) {
-    try {
-      const response = await api.post('/admin/login', {
+    const res = await apiRequest('/api/admin/login', {
+      method: 'POST',
+      body: { email: email.trim(), password },
+    });
+
+    const token = res?.token || res?.accessToken || res?.data?.token || res?.data?.accessToken;
+    if (!token) {
+      throw new Error(res?.message || 'Login succeeded but no JWT token was returned by the server.');
+    }
+
+    const adminUser = res?.admin ||
+      res?.user ||
+      res?.data?.admin ||
+      res?.data?.user || {
         email: email.trim(),
-        password,
-      });
-
-      const result = response.data;
-
-      if (!result.success || !result.token) {
-        throw new Error(result.message || 'Login failed.');
-      }
-
-      const adminUser = {
-        email: email.trim().toLowerCase(),
+        full_name: 'Admin',
         role: 'admin',
-        full_name: 'KEDAI MOTOR RS Admin',
       };
 
-      localStorage.setItem(TOKEN_KEY, result.token);
-      localStorage.setItem(USER_KEY, JSON.stringify(adminUser));
+    const profile = {
+      ...adminUser,
+      email: adminUser.email || email.trim(),
+      full_name: adminUser.name || adminUser.full_name || 'KEDAI MOTOR RS Admin',
+      role: adminUser.role || 'admin',
+    };
 
-      setUser(adminUser);
-      setStaffProfile(adminUser);
-
-      return { user: adminUser };
-    } catch (error) {
-      const message =
-        error.response?.data?.message ||
-        error.message ||
-        'Unable to sign in. Please try again.';
-
-      throw new Error(message);
-    }
+    setAuthSession(token, profile);
+    setUser(profile);
+    setStaffProfile(profile);
+    return { user: profile, profile };
   }
 
-  // Admin logout
-  function logout() {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(USER_KEY);
-
+  async function logout() {
+    clearAuthSession();
     setUser(null);
     setStaffProfile(null);
   }
@@ -86,7 +69,7 @@ export function AuthProvider({ children }) {
         user,
         staffProfile,
         loading,
-        isAuthenticated: Boolean(user && staffProfile),
+        isAuthenticated: Boolean(user && getAuthToken()),
         isDemoMode: false,
         login,
         logout,
@@ -99,10 +82,8 @@ export function AuthProvider({ children }) {
 
 export function useAuth() {
   const ctx = useContext(AuthContext);
-
   if (!ctx) {
     throw new Error('useAuth must be used inside AuthProvider');
   }
-
   return ctx;
 }
