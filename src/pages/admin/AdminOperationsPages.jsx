@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import {
+  deleteEnquiry,
   deletePromotion,
   fetchAdminPrivateData,
   fetchProductStockHistory,
@@ -592,8 +593,9 @@ export function AdminCustomersPage() {
 }
 
 export function AdminEnquiriesPage() {
-  const { staffProfile } = useAuth();
   const [enquiries, setEnquiries] = useState([]);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
 
   async function load() {
     const d = await fetchAdminPrivateData();
@@ -604,68 +606,115 @@ export function AdminEnquiriesPage() {
     load();
   }, []);
 
+  const filtered = enquiries.filter((enq) => {
+    if (statusFilter && enq.status !== statusFilter) return false;
+    if (!search.trim()) return true;
+    const q = search.trim().toLowerCase();
+    return (
+      enq.name.toLowerCase().includes(q) ||
+      enq.phone.toLowerCase().includes(q) ||
+      (enq.topic || '').toLowerCase().includes(q) ||
+      (enq.motorcycle_model || '').toLowerCase().includes(q)
+    );
+  });
+
   return (
-    <div className="card table-wrap">
-      <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '12px' }}>Customer & WhatsApp Enquiries</h2>
-      {enquiries.length === 0 ? (
-        <p style={{ color: 'var(--text-secondary)' }}>No enquiries submitted yet.</p>
-      ) : (
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>Customer</th>
-              <th>Topic / Model</th>
-              <th>Message</th>
-              <th>Status</th>
-              <th>Admin Notes</th>
-            </tr>
-          </thead>
-          <tbody>
-            {enquiries.map((enq) => (
-              <tr key={enq.id}>
-                <td>
-                  <strong>{enq.name}</strong>
-                  <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>{enq.phone}</div>
-                </td>
-                <td>
-                  <div>{enq.topic}</div>
-                  <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>{enq.motorcycle_model || '—'}</div>
-                </td>
-                <td style={{ maxWidth: '260px' }}>{enq.message}</td>
-                <td>
-                  <select
-                    className="form-input"
-                    style={{ padding: '5px 8px', width: 'auto' }}
-                    value={enq.status}
-                    onChange={async (e) => {
-                      await updateEnquiry(enq.id, e.target.value, enq.admin_notes || '', staffProfile?.email);
-                      await load();
-                    }}
-                  >
-                    {['New', 'Contacted', 'In Progress', 'Resolved'].map((s) => (
-                      <option key={s} value={s}>{s}</option>
-                    ))}
-                  </select>
-                </td>
-                <td>
-                  <input
-                    className="form-input"
-                    style={{ padding: '5px 8px', minWidth: '160px' }}
-                    defaultValue={enq.admin_notes || ''}
-                    placeholder="Add internal note..."
-                    onBlur={async (e) => {
-                      if (e.target.value !== (enq.admin_notes || '')) {
-                        await updateEnquiry(enq.id, enq.status, e.target.value, staffProfile?.email);
-                        await load();
-                      }
-                    }}
-                  />
-                </td>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      <div className="card" style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+        <input
+          className="form-input"
+          style={{ maxWidth: '280px' }}
+          placeholder="Search name, phone, model..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        <select className="form-input" style={{ width: 'auto' }} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+          <option value="">All Statuses</option>
+          <option value="New">New</option>
+          <option value="Contacted">Contacted</option>
+          <option value="In Progress">In Progress</option>
+          <option value="Resolved">Resolved</option>
+        </select>
+      </div>
+
+      <div className="card table-wrap">
+        <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '12px' }}>Customer &amp; WhatsApp Enquiries</h2>
+        {filtered.length === 0 ? (
+          <p style={{ color: 'var(--text-secondary)' }}>No enquiries found.</p>
+        ) : (
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Customer</th>
+                <th>Topic / Model</th>
+                <th>Message</th>
+                <th>Status</th>
+                <th>Admin Notes</th>
+                <th>Action</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+            </thead>
+            <tbody>
+              {filtered.map((enq) => (
+                <tr key={enq.id}>
+                  <td>
+                    <strong>{enq.name}</strong>
+                    <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>{enq.phone}</div>
+                    {enq.email && <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>{enq.email}</div>}
+                  </td>
+                  <td>
+                    <div>{enq.topic}</div>
+                    <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>{enq.motorcycle_model || '—'}</div>
+                  </td>
+                  <td style={{ maxWidth: '260px' }}>{enq.message}</td>
+                  <td>
+                    <select
+                      className="form-input"
+                      style={{ padding: '5px 8px', width: 'auto' }}
+                      value={enq.status}
+                      onChange={async (e) => {
+                        await updateEnquiry(enq.id, e.target.value, enq.admin_notes || '');
+                        await load();
+                      }}
+                    >
+                      {['New', 'Contacted', 'In Progress', 'Resolved'].map((s) => (
+                        <option key={s} value={s}>{s}</option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>
+                    <input
+                      className="form-input"
+                      style={{ padding: '5px 8px', minWidth: '160px' }}
+                      defaultValue={enq.admin_notes || ''}
+                      placeholder="Add internal note..."
+                      onBlur={async (e) => {
+                        if (e.target.value !== (enq.admin_notes || '')) {
+                          await updateEnquiry(enq.id, enq.status, e.target.value);
+                          await load();
+                        }
+                      }}
+                    />
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ padding: '5px 8px', color: 'var(--danger)' }}
+                      onClick={async () => {
+                        if (!window.confirm(`Delete enquiry from "${enq.name}"?`)) return;
+                        await deleteEnquiry(enq.id);
+                        await load();
+                      }}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
     </div>
   );
 }

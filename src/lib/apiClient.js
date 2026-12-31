@@ -72,6 +72,7 @@ export function unwrapData(payload, fallback = []) {
   if (Array.isArray(payload.options)) return payload.options;
   if (Array.isArray(payload.orders)) return payload.orders;
   if (Array.isArray(payload.customers)) return payload.customers;
+  if (Array.isArray(payload.enquiries)) return payload.enquiries;
   if (Array.isArray(payload.inventory)) return payload.inventory;
   if (Array.isArray(payload.history)) return payload.history;
   return payload;

@@ -182,6 +182,21 @@ function normalizeCustomer(c) {
   };
 }
 
+function normalizeEnquiry(e) {
+  return {
+    id: e.id,
+    name: e.name || 'Customer',
+    phone: e.phone || '—',
+    email: e.email || '',
+    topic: e.topic || 'General',
+    motorcycle_model: e.motorcycleModel ?? e.motorcycle_model ?? '',
+    message: e.message || '',
+    status: e.status || 'New',
+    admin_notes: e.adminNotes ?? e.admin_notes ?? '',
+    created_at: e.createdAt ?? e.created_at ?? new Date().toISOString(),
+  };
+}
+
 // ============================================================================
 // FETCH ALL ADMIN STORE DATA
 // ============================================================================
@@ -258,21 +273,23 @@ export async function fetchAdminPrivateData() {
     };
   }
 
-  const [ordRes, custRes, invRes] = await Promise.all([
+  const [ordRes, custRes, invRes, enqRes] = await Promise.all([
     apiRequest('/api/admin/orders').catch(() => []),
     apiRequest('/api/admin/customers').catch(() => []),
     apiRequest('/api/admin/inventory').catch(() => []),
+    apiRequest('/api/admin/enquiries').catch(() => []),
   ]);
 
   const orders = unwrapData(ordRes, []).map(normalizeOrder);
   const customers = unwrapData(custRes, []).map(normalizeCustomer);
   const inventory = unwrapData(invRes, []);
+  const enquiries = unwrapData(enqRes, []).map(normalizeEnquiry);
 
   return {
     orders,
     customers,
     inventory,
-    enquiries: extras.enquiries,
+    enquiries,
     stock_movements: [],
     activity_logs: [],
   };
@@ -424,9 +441,14 @@ export async function deletePromotion(id) {
 }
 
 export async function updateEnquiry(id, status, adminNotes) {
-  const extras = loadExtras();
-  extras.enquiries = extras.enquiries.map((e) =>
-    e.id === id ? { ...e, status, admin_notes: adminNotes, updated_at: new Date().toISOString() } : e
-  );
-  saveExtras(extras);
+  const body = { status, adminNotes, admin_notes: adminNotes };
+  try {
+    return await apiRequest(`/api/admin/enquiries/${id}`, { method: 'PUT', body });
+  } catch {
+    return apiRequest(`/api/admin/enquiries/${id}/status`, { method: 'PATCH', body });
+  }
+}
+
+export async function deleteEnquiry(id) {
+  await apiRequest(`/api/admin/enquiries/${id}`, { method: 'DELETE' });
 }
